@@ -16,7 +16,7 @@ available on your system.
 First, let's clone this git repository to your machine:
 
 ```sh
-$ git clone https://github.com/overleaf/toolkit.git ./overleaf-toolkit
+$ git clone git@github.com:hellosteam/overleaf_server.git ./overleaf-toolkit
 ```
 
 Next let's move into this directory:
@@ -116,6 +116,10 @@ project. Click the button and follow the instructions.
 
 You should then be taken to the new project, where you will see a text editor and a PDF preview.
 
+
+## Connect a project to an MCP client
+
+Open the project as its owner. Click **MCP** before **History** in the editor toolbar, choose your client, create a token and copy the configuration. The token grants all 20 tools, including deletion, for this project. You can revoke it in the same dialog. See the [project MCP guide](project-mcp.md).
 
 ## (Optional) Check the logs
 

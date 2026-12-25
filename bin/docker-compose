@@ -52,6 +52,15 @@ function build_environment() {
     set_git_bridge_vars
   fi
 
+  # The extension uses the internal web interfaces of Community Edition 6.4.1.
+  if [[ "${OVERLEAF_MCP_ENABLED:-true}" == true && "$SERVER_PRO" != true ]]; then
+    if [[ "$IMAGE_VERSION" == "6.4.1" ]]; then
+      DOCKER_COMPOSE_FLAGS+=(-f "$TOOLKIT_ROOT/lib/docker-compose.mcp.yml")
+    elif [[ "${SKIP_WARNINGS:-false}" != true ]]; then
+      echo "Project MCP disabled: only Community Edition 6.4.1 is supported." >&2
+    fi
+  fi
+
   # Include docker-compose.override.yml if it is present
   if [[ -f "$TOOLKIT_ROOT/config/docker-compose.override.yml" ]]; then
     DOCKER_COMPOSE_FLAGS+=(-f "$TOOLKIT_ROOT/config/docker-compose.override.yml")

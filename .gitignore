@@ -9,3 +9,13 @@ config/**/*
 
 data/**/*
 !data/.gitkeep
+
+# Local testing and MCP clients may store project credentials.
+.mcp.json
+.cursor/mcp.json
+.codex/config.toml
+claude_desktop_config.json
+.playwright-cli/
+output/playwright/
+node_modules/
+__pycache__/

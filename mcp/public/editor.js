@@ -1,0 +1,349 @@
+// Overleaf CE 6.4.1 renders the toolbar after the editor boots and replaces it
+// when changing views. Keep the dialog outside React's tree.
+(() => {
+  'use strict'
+  const meta = key => document.head.querySelector(`meta[name="ol-${key}"]`)?.content
+  const projectId = meta('project_id')
+  const root = document.querySelector('#ide-root')
+  if (!root || !/^[a-f\d]{24}$/i.test(projectId) || document.getElementById('ol-mcp-open')) return
+
+  const api = `/project/${projectId}/mcp/tokens`
+  const endpoint = `${location.origin}/mcp/${projectId}`
+  const server = `overleaf-${projectId.slice(-12)}`
+  const clients = {
+    codex: { label: 'Codex', path: '~/.codex/config.toml', hint: '将配置追加到用户配置文件，保存后重新加载 Codex。' },
+    cursor: { label: 'Cursor', path: '~/.cursor/mcp.json', hint: '将服务合并到 mcpServers，保存后在 Cursor 的 MCP 设置中启用。' },
+    claude: { label: 'Claude Code', path: '.mcp.json', hint: '在本地工作区根目录合并 mcpServers，重新打开 Claude Code 并批准连接。' },
+    desktop: { label: 'Claude Desktop', path: 'claude_desktop_config.json', hint: '需要 Node.js 和 npx。首次使用会下载 mcp-remote 作为本机桥接。请在开发者设置中编辑配置，然后重启 Claude Desktop。' },
+  }
+  const permissions = {
+    project_list_files: '查看项目目录',
+    project_read_file: '读取文本文件',
+    project_load_file: '加载图片、PDF 等文件',
+    project_download_file: '下载项目文件',
+    project_create_file: '新建文本文件',
+    project_write_file: '修改已有文本文件',
+    project_create_folder: '新建文件夹',
+    project_rename_file: '重命名文件',
+    project_rename_folder: '重命名文件夹',
+    project_delete_file: '删除文件',
+    project_delete_folder: '递归删除文件夹',
+    project_upload_file: '上传小文件',
+    project_begin_upload: '开始大文件上传',
+    project_upload_chunk: '分块上传',
+    project_complete_upload: '完成上传',
+    project_cancel_upload: '取消上传',
+    project_set_main_file: '设置主文件',
+    project_compile_pdf: '编译 PDF',
+    project_get_compile_status: '查看编译状态',
+    project_get_compile_log: '查看编译日志及报错',
+  }
+
+  function configuration(client, token) {
+    const authorization = `Bearer ${token}`
+    if (client === 'codex') {
+      return [
+        `[mcp_servers.${server}]`,
+        `url = ${JSON.stringify(endpoint)}`,
+        `http_headers = { Authorization = ${JSON.stringify(authorization)} }`,
+        'tool_timeout_sec = 180',
+      ].join('\n')
+    }
+    if (client === 'desktop') {
+      // Keep the credential out of process arguments. The bridge expands the
+      // environment variable when it builds the HTTP Authorization header.
+      const bridge = {
+        command: 'npx',
+        args: [
+          '-y', 'mcp-remote@0.19.1', endpoint, '--transport', 'http-only',
+          '--header', 'Authorization:${OVERLEAF_AUTH}', '--no-oauth',
+        ],
+        env: { OVERLEAF_AUTH: authorization },
+      }
+      return JSON.stringify({ mcpServers: { [server]: bridge } }, null, 2)
+    }
+    const config = client === 'claude' ? { type: 'http' } : {}
+    config.url = endpoint
+    config.headers = { Authorization: authorization }
+    return JSON.stringify({ mcpServers: { [server]: config } }, null, 2)
+  }
+
+  async function request(method, id = '', body) {
+    const response = await fetch(id ? `${api}/${encodeURIComponent(id)}` : api, {
+      method,
+      cache: 'no-store',
+      credentials: 'same-origin',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        'X-Csrf-Token': meta('csrfToken'),
+      },
+      body: JSON.stringify(body),
+    })
+    if (response.redirected || response.status === 401) throw new Error('登录已过期，请刷新页面并重新登录。')
+    if (response.status === 403) throw new Error('只有项目所有者可以管理 MCP 令牌。')
+    if (!response.ok) {
+      const data = await response.json().catch(() => null)
+      throw new Error(data?.error || `操作失败（HTTP ${response.status}），请重试。`)
+    }
+    if (response.status !== 204) return response.json()
+  }
+
+  const plug = `<svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20"
+    fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M9 3v5m6-5v5M5 8h14m-12 0v4a5 5 0 0 0 10 0V8m-5 9v4"/>
+  </svg>`
+
+  const wrapper = document.createElement('div')
+  wrapper.className = 'ide-redesign-toolbar-button-container'
+  wrapper.innerHTML = `
+    <button type="button" id="ol-mcp-open" aria-haspopup="dialog" title="MCP 配置"
+      class="btn btn-ghost btn-sm d-inline-grid ide-redesign-toolbar-button-subdued">
+      <span class="button-content">${plug}<span>MCP</span></span>
+    </button>`
+  const trigger = wrapper.querySelector('button')
+  trigger.addEventListener('click', openSettings)
+
+  let history
+  function mount() {
+    if (history?.isConnected && wrapper.nextElementSibling === history) return
+    const actions = root.querySelector('.ide-redesign-toolbar-actions')
+    const icon = Array.from(actions?.querySelectorAll('.material-symbols') || [])
+      .find(el => el.textContent.trim() === 'history')
+    history = icon?.closest('.ide-redesign-toolbar-button-container')
+    if (history) history.before(wrapper)
+    else wrapper.remove()
+  }
+  mount()
+  new MutationObserver(mount).observe(root, { childList: true, subtree: true })
+
+  function openSettings() {
+    const dialog = document.createElement('dialog')
+    dialog.id = 'ol-mcp'
+    dialog.className = 'mp-no-track mp-sensitive'
+    dialog.lang = 'zh-CN'
+    dialog.setAttribute('aria-labelledby', 'ol-mcp-title')
+    dialog.innerHTML = `
+      <header>
+        <h2 id="ol-mcp-title">${plug} MCP 配置</h2>
+        <button class="mcp-close" aria-label="关闭" title="关闭">
+          <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+            <path d="M3 3l12 12m0-12L3 15" stroke="currentColor" stroke-width="1.8"/>
+          </svg>
+        </button>
+      </header>
+      <div class="mcp-body">
+        <div class="mcp-scope">仅授权当前项目 <strong></strong></div>
+        <div role="tablist" aria-label="选择 MCP 客户端">
+          ${Object.entries(clients).map(([id, { label }]) =>
+            `<button role="tab" id="ol-mcp-${id}" data-client="${id}" aria-controls="ol-mcp-panel">${label}</button>`
+          ).join('')}
+        </div>
+        <section role="tabpanel" id="ol-mcp-panel" tabindex="0">
+          <div class="mcp-preview">
+            <div class="mcp-bar">
+              <code></code>
+              <button class="mcp-reveal" hidden>显示令牌</button>
+            </div>
+            <pre aria-label="MCP 配置预览" translate="no" tabindex="0"></pre>
+          </div>
+          <p class="mcp-hint"></p>
+        </section>
+        <details class="mcp-access">
+          <summary>${Object.keys(permissions).length} 个工具，可读写、删除文件和编译 PDF</summary>
+          <div tabindex="0" role="region" aria-label="工具权限">
+            <table>
+              <thead><tr><th>功能</th><th>MCP 工具</th><th>权限</th></tr></thead>
+              <tbody>${Object.entries(permissions).map(([tool, label]) => `
+                <tr><td>${label}</td><td><code>${tool}</code></td>
+                <td><span aria-hidden="true">✓</span><span class="visually-hidden">允许</span></td></tr>`
+              ).join('')}</tbody>
+            </table>
+          </div>
+        </details>
+        <form class="mcp-create">
+          <label for="ol-mcp-name">令牌名称（有效期 90 天）</label>
+          <input id="ol-mcp-name" type="text" name="name" maxlength="64" required autocomplete="off">
+          <button class="mcp-primary" type="submit" disabled>创建令牌</button>
+        </form>
+        <div class="mcp-generated" hidden>
+          <p>令牌仅本次可见。请在关闭前复制配置，切勿提交到 Git。</p>
+          <button class="mcp-primary">复制配置</button>
+        </div>
+        <p class="mcp-status" role="status"></p>
+        <details class="mcp-tokens" hidden>
+          <summary></summary>
+          <ul></ul>
+        </details>
+      </div>`
+
+    const el = selector => dialog.querySelector(selector)
+    const tabs = [...dialog.querySelectorAll('[role=tab]')]
+    const form = el('form')
+    const name = el('input')
+    const code = el('pre')
+    const reveal = el('.mcp-reveal')
+    const copy = el('.mcp-generated button')
+    const status = el('.mcp-status')
+    el('.mcp-scope strong').textContent = meta('projectName') || projectId
+    let selected = 'codex'
+    let tokens = []
+    let fresh
+    let visible = false
+    let busy = false
+
+    function preview() {
+      code.textContent = configuration(selected, !fresh ? '<TOKEN>' : visible ? fresh.token : '••••••••••••')
+      reveal.textContent = visible ? '隐藏令牌' : '显示令牌'
+      reveal.hidden = !fresh
+      form.hidden = !!fresh
+      el('.mcp-generated').hidden = !fresh
+    }
+
+    function select(tab) {
+      const useDefault = !name.value || name.value === clients[selected].label
+      selected = tab.dataset.client
+      const client = clients[selected]
+      if (useDefault) name.value = client.label
+      for (const item of tabs) {
+        item.setAttribute('aria-selected', String(item === tab))
+        item.tabIndex = item === tab ? 0 : -1
+      }
+      el('[role=tabpanel]').setAttribute('aria-labelledby', tab.id)
+      el('.mcp-bar code').textContent = client.path
+      el('.mcp-hint').textContent = client.hint
+      visible = false
+      copy.textContent = '复制配置'
+      if (fresh) status.textContent = ''
+      preview()
+    }
+
+    function renderTokens() {
+      const list = el('.mcp-tokens ul')
+      list.replaceChildren()
+      el('.mcp-tokens').hidden = !tokens.length
+      el('.mcp-tokens summary').textContent = `管理令牌（${tokens.length}/20）`
+      for (const token of tokens) {
+        const item = document.createElement('li')
+        const text = document.createElement('div')
+        const expiry = document.createElement('small')
+        const revoke = document.createElement('button')
+        const date = value => new Date(value).toLocaleString('zh-CN')
+        text.textContent = token.name
+        expiry.textContent = `创建于 ${date(token.createdAt)}` +
+          (token.expiresAt ? ` · 到期于 ${date(token.expiresAt)}` : '')
+        text.append(expiry)
+        revoke.textContent = '撤销'
+        revoke.setAttribute('aria-label', `撤销令牌 ${token.name}`)
+        revoke.onclick = () => {
+          if (!window.confirm(`撤销“${token.name}”？使用这枚令牌的客户端将无法再访问此项目。`)) return
+          run(async () => {
+            await request('DELETE', token.id)
+            tokens = tokens.filter(t => t.id !== token.id)
+            if (token.id === fresh?.id) {
+              fresh = null
+              visible = false
+              preview()
+            }
+            renderTokens()
+            status.textContent = '已撤销令牌。'
+          })
+        }
+        item.append(text, revoke)
+        list.append(item)
+      }
+    }
+
+    async function run(action) {
+      if (busy) return
+      busy = true
+      status.textContent = ''
+      status.classList.remove('mcp-error')
+      dialog.setAttribute('aria-busy', 'true')
+      try {
+        await action()
+      } catch (error) {
+        status.textContent = error instanceof TypeError ? '无法连接到 Overleaf，请检查网络后重试。' : error.message
+        status.classList.add('mcp-error')
+      } finally {
+        busy = false
+        dialog.removeAttribute('aria-busy')
+      }
+    }
+
+    const close = () => dialog.close()
+    el('.mcp-close').onclick = close
+    window.addEventListener('pagehide', close, { once: true })
+    dialog.onclose = () => {
+      window.removeEventListener('pagehide', close)
+      fresh = null
+      code.textContent = ''
+      dialog.remove()
+      trigger.focus()
+    }
+    tabs.forEach((tab, index) => {
+      tab.onclick = () => select(tab)
+      tab.onkeydown = event => {
+        const positions = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: tabs.length - 1 }
+        if (!Object.hasOwn(positions, event.key)) return
+        event.preventDefault()
+        const target = tabs[(positions[event.key] + tabs.length) % tabs.length]
+        select(target)
+        target.focus()
+      }
+    })
+    form.onsubmit = event => {
+      event.preventDefault()
+      if (fresh || el('form button').disabled) return
+      if (!name.value.trim()) {
+        status.textContent = '请输入令牌名称。'
+        name.focus()
+        return
+      }
+      run(async () => {
+        const token = await request('POST', '', { name: name.value.trim() })
+        if (!dialog.open) return
+        const { id, name: label, createdAt, expiresAt } = token
+        tokens.unshift({ id, name: label, createdAt, expiresAt })
+        fresh = token
+        copy.textContent = '复制配置'
+        preview()
+        renderTokens()
+        copy.focus()
+      })
+    }
+    reveal.onclick = () => {
+      visible = !visible
+      preview()
+    }
+    copy.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(configuration(selected, fresh.token))
+        copy.textContent = '已复制'
+        status.classList.remove('mcp-error')
+        status.textContent = `已复制 ${clients[selected].label} 配置，含完整令牌。`
+      } catch {
+        if (!dialog.open || !fresh) return
+        visible = true
+        preview()
+        code.focus()
+        window.getSelection()?.selectAllChildren(code)
+        status.textContent = '浏览器未允许访问剪贴板。已选中完整配置，请手动复制。'
+      }
+    }
+
+    select(tabs[0])
+    document.body.append(dialog)
+    dialog.showModal()
+    tabs[0].focus()
+    run(async () => {
+      status.textContent = '正在检查权限…'
+      const result = await request('GET')
+      if (!result.canManage) throw new Error('只有项目所有者可以管理 MCP 令牌。')
+      tokens = result.tokens
+      renderTokens()
+      status.textContent = ''
+      el('form button').disabled = false
+    })
+  }
+})()

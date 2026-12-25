@@ -1,0 +1,11 @@
+services:
+  sharelatex:
+    volumes:
+      - ../mcp:/overleaf/services/web/app/src/Mcp:ro
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        /usr/bin/node /overleaf/services/web/app/src/Mcp/install.mjs
+        exec /sbin/my_init "$$@"
+      - overleaf-mcp
