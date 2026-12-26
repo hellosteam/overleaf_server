@@ -12,7 +12,7 @@ const modules = {
   '@overleaf/settings': 'export default { disablePerUserCompiles: false }',
   '../Features/Compile/CompileManager.mjs': 'export default { promises: globalThis.overleafTest }',
   '../Features/Compile/ClsiManager.mjs': 'export default { promises: globalThis.overleafTest }',
-  '../Features/Compile/ClsiURLHelpers.mjs': 'export const { getFilePath } = globalThis.overleafTest',
+  '../Features/Compile/ClsiURLHelpers.mjs': 'export const { getFilePath, getOutputFileURL } = globalThis.overleafTest',
 }
 const files = new Map()
 let tempPath, build
@@ -33,6 +33,10 @@ globalThis.overleafTest = {
   },
   getFilePath(project, user, id, path) {
     return '/project/' + project + '/build/' + id + '/output/' + path
+  },
+  getOutputFileURL(project, user, id, path, host) {
+    assert.deepEqual([project, user, id, path, host], ['project', 'owner', 'pdf-build', 'output.pdf', 'shard'])
+    return new URL('https://example.invalid/pdf-build/output.pdf')
   },
   async getOutputFileStream(project, user, host, id, path) {
     assert.deepEqual([project, user, host, id, path], ['project', 'owner', undefined, 'a-b', 'output.log'])
@@ -109,6 +113,7 @@ test('MCP jobs are asynchronous and expose only authenticated output paths and b
   build = ready.promise
   const { jobId, status } = await call('compile_pdf')
   assert.equal(status, 'running')
+  await assert.rejects(call('download_pdf', { jobId }), /still running/)
   assert.equal((await call('compile_pdf')).jobId, jobId)
   await assert.rejects(call('get_compile_status', { jobId }, other), /not found/)
   await assert.rejects(call('get_compile_log', {}, other), /not found/)
@@ -121,6 +126,7 @@ test('MCP jobs are asynchronous and expose only authenticated output paths and b
   assert.equal(result.status, 'completed')
   assert.equal(result.compileStatus, 'success')
   assert.equal(result.pdfUrl, '/download/project/project/build/a-b/output/output.pdf')
+  assert.equal(result.downloadPath, '/mcp/project/builds/' + jobId + '/output.pdf')
   assert.equal(result.logUrl, '/project/project/build/a-b/output/output.log')
   assert(!result.log)
   const { log, diagnostics } = await call('get_compile_log')
@@ -129,6 +135,42 @@ test('MCP jobs are asynchronous and expose only authenticated output paths and b
   assert.equal(diagnostics[0].line, 8)
   assert.equal(diagnostics[0].file, './示例.tex')
   assert.match(diagnostics.at(-1).message, /Missing/)
+})
+
+test('PDF chunks are pinned to the requested job and never expose the CLSI address', async t => {
+  build = { status: 'success', buildId: 'fallback', clsiServerId: 'shard',
+    outputFiles: [{ path: 'output.pdf', build: 'pdf-build' }] }
+  const { jobId } = await call('compile_pdf')
+  await setImmediate()
+  build = { status: 'failure', outputFiles: [] }
+  const later = await call('compile_pdf')
+  await setImmediate()
+  const args = { jobId, offset: 4, maxBytes: 12 }
+  const request = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url.pathname, '/pdf-build/output.pdf')
+    assert.equal(options.headers.Range, 'bytes=4-15')
+    assert.equal(options.redirect, 'error')
+    return new Response('123', { status: 206, headers: {
+      'content-type': 'application/pdf', 'content-range': 'bytes 4-6/7', 'content-length': '3',
+    } })
+  })
+  await assert.rejects(call('download_pdf', args, other), /not found/)
+  await assert.rejects(call('download_pdf', args, { ...owner, projectId: 'elsewhere' }), /not found/)
+  await assert.rejects(call('download_pdf', later), /No PDF/)
+  assert.equal(request.mock.callCount(), 0)
+  const result = await call('download_pdf', args)
+  assert.equal(result.nextOffset, 7)
+  assert.equal(result.eof, true)
+  assert.equal(result.contentBase64, 'MTIz')
+  assert.equal(result.downloadPath, '/mcp/project/builds/' + jobId + '/output.pdf')
+  assert(!JSON.stringify(result).includes('example.invalid'))
+
+  request.mock.mockImplementation(async () => new Response(null, { status: 404 }))
+  await assert.rejects(call('download_pdf', args), /no longer available/)
+  request.mock.mockImplementation(async () => new Response('123', { status: 206, headers: {
+    'content-type': 'application/pdf', 'content-range': 'bytes 0-2/7', 'content-length': '3',
+  } }))
+  await assert.rejects(call('download_pdf', args), /Unexpected/)
 })
 
 test('missing main file and backend errors are visible without leaking internal details', async () => {

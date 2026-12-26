@@ -37,6 +37,7 @@
     project_compile_pdf: '编译 PDF',
     project_get_compile_status: '查看编译状态',
     project_get_compile_log: '查看编译日志及报错',
+    project_download_pdf: '下载编译后的 PDF',
   }
 
   function configuration(client, token) {
@@ -212,7 +213,7 @@
           <p class="mcp-hint"></p>
         </section>
         <details class="mcp-access">
-          <summary>${Object.keys(permissions).length} 个工具，可读写、删除文件和编译 PDF</summary>
+          <summary>${Object.keys(permissions).length} 个工具，可读写、删除文件，编译和下载 PDF</summary>
           <div tabindex="0" role="region" aria-label="工具权限">
             <table>
               <thead><tr><th>功能</th><th>MCP 工具</th><th>权限</th></tr></thead>

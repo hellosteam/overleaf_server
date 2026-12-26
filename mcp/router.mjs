@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
+import { pipeline } from 'node:stream/promises'
 import { fileURLToPath } from 'node:url'
 import express from 'express'
 import { db, ObjectId, getCollectionInternal } from '../infrastructure/mongodb.mjs'
@@ -9,6 +10,8 @@ import { createDispatcher, versions, inOrder } from './protocol.mjs'
 import { activeExpiry, tokenExpiry } from './expiry.mjs'
 import { tools as files } from './files.mjs'
 import { tools as transfers } from './transfer.mjs'
+import { openCompiledPdf } from './compile.mjs'
+import { ToolError } from './errors.mjs'
 
 const tokenPath = '/project/:projectId/mcp/tokens'
 const validId = /^[a-f0-9]{24}$/
@@ -149,17 +152,39 @@ async function authorize(req, res, next) {
   next()
 }
 
+function checkOrigin(req, res, next) {
+  // Native MCP clients normally omit Origin. Reject unsolicited browser requests.
+  const origin = req.get('Origin')
+  if (origin && origin !== process.env.OVERLEAF_SITE_URL?.replace(/\/$/, '')) {
+    return res.sendStatus(403)
+  }
+  next()
+}
+
+async function sendCompiledPdf(req, res) {
+  const { jobId } = getRawReqInput(req).params
+  try {
+    const { response, sizeBytes } = await openCompiledPdf(res.locals.projectMcp, jobId)
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Length': String(sizeBytes),
+      'Content-Disposition': 'attachment; filename="output.pdf"',
+      'X-Content-Type-Options': 'nosniff',
+    })
+    await pipeline(response.body, res)
+  } catch (err) {
+    if (!(err instanceof ToolError)) throw err
+    res.status(404).json({ error: err.message })
+  }
+}
+
 export function mountTransport(app) {
   app.use('/project-mcp', express.static(fileURLToPath(new URL('./public', import.meta.url)), {
     index: false, maxAge: 0, redirect: false,
   }))
   const endpoint = '/mcp/:projectId'
-  app.all(endpoint, (req, res, next) => {
-    // Native MCP clients normally omit Origin. Reject unsolicited browser requests.
-    const origin = req.get('Origin')
-    if (origin && origin !== process.env.OVERLEAF_SITE_URL?.replace(/\/$/, '')) {
-      return res.sendStatus(403)
-    }
+  app.get(endpoint + '/builds/:jobId/output.pdf', checkOrigin, safeRoute(authorize), safeRoute(sendCompiledPdf))
+  app.all(endpoint, checkOrigin, (req, res, next) => {
     if (req.method !== 'POST') return res.set('Allow', 'POST').sendStatus(405)
     if (!req.is('application/json')) return res.sendStatus(415)
     const version = req.get('MCP-Protocol-Version')

@@ -7,6 +7,7 @@ import re
 import secrets
 import time
 from datetime import datetime, timedelta, timezone
+from uuid import uuid4
 
 import requests
 
@@ -51,7 +52,7 @@ def exercise_expiry(web, project, url, cred):
     other_route = f"{ORIGIN}/project/{other}/mcp/tokens/{cred['id']}"
     assert web.patch(other_route, json={"expiresAt": None}, timeout=10).status_code == 404
 
-    # Keep using this original credential for all 20 tools and the revocation test.
+    # Keep using this original credential for all tools and the revocation test.
     renewed = web.patch(route, json={"expiresInDays": 2}, timeout=10)
     renewed.raise_for_status()
     assert timedelta(days=2) <= lifetime(renewed.json()) < timedelta(days=3)
@@ -130,7 +131,7 @@ def exercise(web, project, token):
     client.headers["MCP-Protocol-Version"] = initial["protocolVersion"]
     assert post({"jsonrpc": "2.0", "method": "notifications/initialized"}).status_code == 202
     available = {item["name"] for item in rpc("tools/list")["tools"]}
-    assert len(available) == 20
+    assert len(available) == 21
     orig = call("list_files")
     assert orig["mainFile"] == "main.tex" and len(orig["files"]) == 1
     call("read_file", path="../main.tex", reject=True)
@@ -154,6 +155,34 @@ def exercise(web, project, token):
     assert built["compileStatus"] == "success"
     pdf = web.get(ORIGIN + built["pdfUrl"], timeout=15).content
     assert pdf.startswith(b"%PDF")
+    job_id = built["jobId"]
+    first = call("download_pdf", jobId=job_id, maxBytes=257)
+    last = call("download_pdf", jobId=job_id, offset=first["nextOffset"], maxBytes=len(pdf))
+    assert first["offset"] == 0 and first["nextOffset"] == last["offset"] == 257
+    assert not first["eof"] and last["eof"] and last["nextOffset"] == len(pdf)
+    path = f"/mcp/{project}/builds/{job_id}/output.pdf"
+    assert built["downloadPath"] == path
+    for part in (first, last):
+        assert part["jobId"] == job_id and part["downloadPath"] == path
+        assert part["fileName"] == "output.pdf" and part["mimeType"] == "application/pdf"
+        assert part["sizeBytes"] == len(pdf)
+    assert b"".join(base64.b64decode(p["contentBase64"], validate=True) for p in (first, last)) == pdf
+    call("download_pdf", jobId=str(uuid4()), reject=True)
+    call("download_pdf", jobId=job_id, offset=len(pdf) + 1, reject=True)
+    url = ORIGIN + path
+    assert web.get(url, timeout=10, allow_redirects=False).status_code == 401
+    assert client.get(url, headers={"Authorization": None}, timeout=10, allow_redirects=False).status_code == 401
+    tokens = f"{ORIGIN}/project/{project}/mcp/tokens"
+    second = web.post(tokens, json={"name": "PDF isolation test"}, timeout=10).json()
+    try:
+        different = {"Authorization": "Bearer " + second["token"]}
+        assert client.get(url, headers=different, timeout=10).status_code == 404
+    finally:
+        web.delete(tokens + "/" + second["id"], timeout=10).raise_for_status()
+    direct = client.get(url, headers={"Accept": "application/pdf"}, timeout=15, allow_redirects=False)
+    assert direct.status_code == 200 and direct.content == pdf
+    assert direct.headers["Content-Type"].split(";")[0] == "application/pdf"
+    print("OK  compiled PDF byte-for-byte via MCP chunks and authenticated HTTP download")
     call("upload_file", path="assets/compiled.pdf", contentBase64=b64(pdf))
     resource = call("load_file", path="assets/compiled.pdf")[0]["resource"]
     assert resource["mimeType"] == "application/pdf" and resource["blob"] == b64(pdf)

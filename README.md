@@ -1,6 +1,6 @@
 # Overleaf Server · Project MCP
 
-在 Overleaf 编辑器顶部点击 **MCP**，即可为当前项目生成 Codex、Cursor、Claude Code 或 Claude Desktop 的连接配置。项目所有者可创建令牌，随时调整有效期或撤销授权。客户端可使用 20 个工具来管理文件、上传素材、设置主文件、编译 PDF 和查看错误。
+在 Overleaf 编辑器顶部点击 **MCP**，即可为当前项目生成 Codex、Cursor、Claude Code 或 Claude Desktop 的连接配置。项目所有者可创建令牌，随时调整有效期或撤销授权。客户端可使用 21 个工具来管理文件、上传素材、设置主文件、[编译并下载 PDF](./doc/project-mcp.md#编译并下载-pdf) 和查看错误。
 
 本分支基于 [Overleaf Toolkit 6.4.1](https://github.com/overleaf/toolkit/tree/ff85068956249ad7b9438e771ead729cfe6db56d)，扩展适用于 **Community Edition 6.4.1**。社区版请仅限可信用户使用。安装和令牌说明见 [项目 MCP 指南](./doc/project-mcp.md)。
 

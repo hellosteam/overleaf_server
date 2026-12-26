@@ -3,13 +3,14 @@ import { StringDecoder } from 'node:string_decoder'
 import Settings from '@overleaf/settings'
 import CompileManager from '../Features/Compile/CompileManager.mjs'
 import ClsiManager from '../Features/Compile/ClsiManager.mjs'
-import { getFilePath } from '../Features/Compile/ClsiURLHelpers.mjs'
+import { getFilePath, getOutputFileURL } from '../Features/Compile/ClsiURLHelpers.mjs'
 import { ToolError } from './errors.mjs'
 
 const jobs = new Map()
 const MAX_JOBS = 128
 const RETAIN_MS = 30 * 60 * 1000
 const MAX_LOG = 64 * 1024
+const MAX_CHUNK = 1024 * 1024
 
 // One sweeper for all builds. A timer per build would hold the web request
 // context (and possibly a large request body) long after serving the client.
@@ -77,7 +78,8 @@ function outputPath(projectId, buildId, file, clsiServerId) {
   return clsiServerId ? path + '?clsiserverid=' + encodeURIComponent(clsiServerId) : path
 }
 
-async function compile({ projectId, userId }) {
+async function compile(job) {
+  const { projectId, userId, jobId } = job
   // Community Edition uses a synchronous CLSI request. Run it in the background
   // and retain only the caller's job metadata and a bounded copy of output.log.
   const result = await CompileManager.promises.compile(projectId, userId, {
@@ -94,7 +96,11 @@ async function compile({ projectId, userId }) {
   }
   if (validationProblems) info.validationProblems = validationProblems
   // Only same-origin, authenticated browser routes are returned, never CLSI URLs.
-  if (pdf) {
+  if (pdf && (pdf.build ?? buildId)) {
+    // Keep the exact build on the server. Clients can't select a CLSI host,
+    // user, filename or arbitrary build, even after another compile finishes.
+    job.pdfBuild = { buildId: pdf.build ?? buildId, clsiServerId }
+    info.downloadPath = `/mcp/${projectId}/builds/${jobId}/output.pdf`
     info.pdfUrl = '/download' + outputPath(
       projectId, pdf.build ?? buildId, 'output.pdf', clsiServerId
     )
@@ -161,6 +167,63 @@ function lookup(ctx, jobId) {
   return job
 }
 
+// Fetch a single range from the same immutable build as the full HTTP download.
+// Do not buffer or retain an entire PDF in the web process.
+export async function openCompiledPdf(ctx, jobId, range) {
+  const job = lookup(ctx, jobId)
+  if (!job.result) throw new ToolError('Compilation is still running. Poll project_get_compile_status first.')
+  if (!job.pdfBuild?.buildId) throw new ToolError('No PDF was produced. Check project_get_compile_log.')
+  const { buildId, clsiServerId } = job.pdfBuild
+  const url = getOutputFileURL(
+    job.projectId, Settings.disablePerUserCompiles ? null : job.userId,
+    buildId, 'output.pdf', clsiServerId ?? undefined
+  )
+  const headers = { 'Accept-Encoding': 'identity' }
+  if (range) headers.Range = `bytes=${range.offset}-${range.offset + range.maxBytes - 1}`
+  let response
+  try {
+    response = await fetch(url, { headers, redirect: 'error', signal: AbortSignal.timeout(60_000) })
+    if (response.status === 416) throw new ToolError('Offset is outside this PDF.')
+    if (response.status === 404 || response.status === 410) {
+      throw new ToolError('The PDF is no longer available. Run project_compile_pdf again.')
+    }
+    const length = Number(response.headers.get('content-length'))
+    if (!response.body || response.headers.get('content-type')?.split(';')[0] !== 'application/pdf' ||
+        !Number.isSafeInteger(length) || length <= 0) {
+      throw new ToolError('No valid PDF is available for this build. Try recompiling.')
+    }
+    if (!range && response.status === 200) return { response, sizeBytes: length }
+    if (range && response.status === 206) {
+      const match = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(response.headers.get('content-range'))
+      const sizeBytes = Number(match?.[3])
+      if (Number.isSafeInteger(sizeBytes) && Number(match[1]) === range.offset &&
+          Number(match[2]) === range.offset + length - 1 &&
+          length === Math.min(range.maxBytes, sizeBytes - range.offset)) {
+        return { response, sizeBytes, downloadPath: job.result.downloadPath }
+      }
+    }
+    throw new ToolError('Unexpected PDF response. Check the build and try again.')
+  } catch (error) {
+    await response?.body?.cancel().catch(() => {})
+    if (error instanceof ToolError) throw error
+    throw new ToolError('Could not fetch the compiled PDF. Try again or recompile.')
+  }
+}
+
+async function downloadPdf(ctx, { jobId, offset = 0, maxBytes = 65536 }) {
+  const { response, sizeBytes, downloadPath } = await openCompiledPdf(ctx, jobId, { offset, maxBytes })
+  const data = await response.bytes().catch(() => null)
+  if (!data || data.length !== Math.min(maxBytes, sizeBytes - offset)) {
+    throw new ToolError('Incomplete PDF chunk. Retry at the same offset.')
+  }
+  const nextOffset = offset + data.length
+  return {
+    jobId, fileName: 'output.pdf', mimeType: 'application/pdf', sizeBytes,
+    offset, nextOffset, eof: nextOffset === sizeBytes, downloadPath,
+    contentBase64: Buffer.from(data).toString('base64'),
+  }
+}
+
 const jobId = { type: 'string', minLength: 1, maxLength: 64 }
 const jobSchema = { type: 'object', properties: { jobId }, additionalProperties: false }
 
@@ -171,7 +234,7 @@ export const compileTools = {
     handler: start,
   },
   project_get_compile_status: {
-    description: 'Poll after pollAfterMs until completed or failed. Inspect compileStatus and diagnostics. Open pdfUrl on this Overleaf host while signed in.',
+    description: 'Poll until completed or failed. Inspect compileStatus and diagnostics. When downloadPath is present, use project_download_pdf or GET that path with the same Bearer token. pdfUrl is for signed-in browsers.',
     inputSchema: { ...jobSchema, required: ['jobId'] },
     handler: async (ctx, args) => response(lookup(ctx, args.jobId)),
   },
@@ -179,5 +242,16 @@ export const compileTools = {
     description: 'Read diagnostics and up to 64 KiB of compiler log. Omit jobId for this connection’s latest build. logUrl requires a signed-in browser.',
     inputSchema: jobSchema,
     handler: async (ctx, args) => response(lookup(ctx, args.jobId), true),
+  },
+  project_download_pdf: {
+    description: 'Download output.pdf from a completed project_compile_pdf job with this token. Decode each contentBase64 chunk separately, append bytes, then continue at nextOffset until eof. Default 64 KiB, maximum 1 MiB per chunk. No browser session required.',
+    inputSchema: {
+      type: 'object', additionalProperties: false, required: ['jobId'],
+      properties: {
+        jobId, offset: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER - MAX_CHUNK },
+        maxBytes: { type: 'integer', minimum: 1, maximum: MAX_CHUNK },
+      },
+    },
+    handler: downloadPdf,
   },
 }

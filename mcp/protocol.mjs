@@ -4,7 +4,7 @@ import { ToolError } from './errors.mjs'
 export const versions = ['2025-11-25', '2025-06-18', '2025-03-26']
 const readOnly = new Set([
   'project_list_files', 'project_read_file', 'project_load_file', 'project_download_file',
-  'project_get_compile_status', 'project_get_compile_log',
+  'project_get_compile_status', 'project_get_compile_log', 'project_download_pdf',
 ])
 const destructive = new Set([
   'project_delete_file', 'project_delete_folder', 'project_write_file', 'project_rename_file',

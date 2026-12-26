@@ -119,7 +119,7 @@ You should then be taken to the new project, where you will see a text editor an
 
 ## Connect a project to an MCP client
 
-Open the project as its owner. Click **MCP** before **History** in the editor toolbar, choose your client, create a token and copy the configuration. The token grants all 20 tools, including deletion, for this project. You can revoke it in the same dialog. See the [project MCP guide](project-mcp.md).
+Open the project as its owner. Click **MCP** before **History** in the editor toolbar, choose your client, create a token and copy the configuration. The token grants all 21 tools, including deletion and compiled PDF downloads, for this project. You can revoke it in the same dialog. See the [project MCP guide](project-mcp.md).
 
 ## (Optional) Check the logs
 
