@@ -23,16 +23,6 @@ bin/up -d
 
 默认仅监听 `127.0.0.1:80`。如需更换端口，在 `bin/init` 后修改 `config/overleaf.rc` 中的 `OVERLEAF_PORT`，再运行 `bin/up -d`。例如设为 `8088` 后，注册页为 [http://localhost:8088/launchpad](http://localhost:8088/launchpad)。已有配置的实例请跳过 `bin/init`。
 
-## 连接 AI 客户端
-
-1. 以项目所有者身份打开编辑器，点击 **History** 左侧的 **MCP**，选择客户端。
-2. 填写令牌名称，设置有效期，点击 **创建令牌** → **复制配置**。关闭弹窗或继续创建前，请先保存当前配置。
-3. 将配置合并到弹窗提示的文件中，重新加载客户端。Claude Desktop 还需要 Node.js 和 npx。
-
-连接后，可以让支持保存本地文件的客户端试试这个任务。
-
-> 请找出当前项目的主文件并编译。成功后把 PDF 保存到工作区，命名为 `paper.pdf`。如果编译失败，请指出日志中的第一个错误和对应的文件，先不要修改源码。
-
 [令牌管理](./doc/project-mcp.md#令牌管理) · [编译并下载 PDF](./doc/project-mcp.md#编译并下载-pdf) · [部署文档](./doc/README.md) · [反馈问题](https://github.com/hellosteam/overleaf_server/issues)
 
 ---
@@ -59,15 +49,5 @@ bin/up -d
 [Register the first administrator](http://localhost/launchpad), sign in, then [create or open a project](http://localhost/project).
 
 The default address is `127.0.0.1:80`. To change the port, edit `OVERLEAF_PORT` in `config/overleaf.rc` after `bin/init`, then run `bin/up -d`. For example, port `8088` puts the registration page at [http://localhost:8088/launchpad](http://localhost:8088/launchpad). Skip `bin/init` if you already have a configuration.
-
-### Connect an AI client
-
-1. Open the editor as the project owner. Click **MCP** to the left of **History** and select your client.
-2. Name the token, set its expiration, then click **创建令牌** (Create token) and **复制配置** (Copy configuration). Save the configuration before closing the dialog or creating another token.
-3. Merge the configuration into the file shown in the dialog and reload your client. Claude Desktop also requires Node.js and npx.
-
-Try this with a client that can save local files.
-
-> Find the main document and compile it. If the build succeeds, save the PDF as `paper.pdf` in my workspace. If it fails, report the first error in the log and the affected file. Leave the source unchanged.
 
 [Deployment guide](./doc/quick-start-guide.md) · [Documentation](./doc/README.md) · [Report an issue](https://github.com/hellosteam/overleaf_server/issues) · [License](./LICENSE)
