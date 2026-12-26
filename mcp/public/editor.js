@@ -8,6 +8,7 @@
   if (!root || !/^[a-f\d]{24}$/i.test(projectId) || document.getElementById('ol-mcp-open')) return
 
   const api = `/project/${projectId}/mcp/tokens`
+  const tokenLimit = 20
   const endpoint = `${location.origin}/mcp/${projectId}`
   const server = `overleaf-${projectId.slice(-12)}`
   const clients = {
@@ -230,9 +231,11 @@
           <button class="mcp-primary" type="submit" disabled>创建令牌</button>
         </form>
         <div class="mcp-generated" hidden>
-          <p>令牌仅本次可见。请在关闭前复制配置，切勿提交到 Git。</p>
+          <p>令牌「<strong></strong>」仅本次可见。请先保存配置，切勿提交到 Git。</p>
+          <button class="mcp-another">再创建一个令牌</button>
           <button class="mcp-primary">复制配置</button>
         </div>
+        <p class="mcp-limit" hidden>已达令牌上限。请在「管理令牌」中撤销不再使用的令牌后再创建。</p>
         <p class="mcp-status" role="status"></p>
         <details class="mcp-tokens" hidden>
           <summary></summary>
@@ -247,12 +250,15 @@
     const readExpiry = setupExpiry(form)
     const code = el('pre')
     const reveal = el('.mcp-reveal')
-    const copy = el('.mcp-generated button')
+    const create = form.querySelector('button')
+    const another = el('.mcp-another')
+    const copy = el('.mcp-generated .mcp-primary')
     const status = el('.mcp-status')
     el('.mcp-scope strong').textContent = meta('projectName') || projectId
     let selected = 'codex'
     let tokens = []
     let fresh
+    let copied = false
     let visible = false
     let busy = false
 
@@ -264,11 +270,31 @@
       el('.mcp-generated').hidden = !fresh
     }
 
+    function suggestName() {
+      if (name.value && name.value !== name.defaultValue) return
+      const base = clients[selected].label
+      let label = base
+      let number = 1
+      while (tokens.some(t => t.name === label)) label = `${base} ${++number}`
+      name.value = name.defaultValue = label
+    }
+
+    function startAnother() {
+      fresh = null
+      copied = false
+      visible = false
+      form.reset()
+      form.elements.expiry.onchange()
+      suggestName()
+      status.textContent = ''
+      status.classList.remove('mcp-error')
+      preview()
+    }
+
     function select(tab) {
-      const useDefault = !name.value || name.value === clients[selected].label
       selected = tab.dataset.client
       const client = clients[selected]
-      if (useDefault) name.value = client.label
+      suggestName()
       for (const item of tabs) {
         item.setAttribute('aria-selected', String(item === tab))
         item.tabIndex = item === tab ? 0 : -1
@@ -315,7 +341,11 @@
       const list = el('.mcp-tokens ul')
       list.replaceChildren()
       el('.mcp-tokens').hidden = !tokens.length
-      el('.mcp-tokens summary').textContent = `管理令牌（${tokens.length}/20）`
+      el('.mcp-tokens summary').textContent = `管理令牌（${tokens.length} 枚有效，最多 ${tokenLimit} 枚）`
+      const full = tokens.length >= tokenLimit
+      create.disabled = another.disabled = full
+      el('.mcp-limit').hidden = !full
+      if (!fresh) suggestName()
       for (const token of tokens) {
         const item = document.createElement('li')
         const text = document.createElement('div')
@@ -340,11 +370,7 @@
           run(async () => {
             await request('DELETE', token.id)
             tokens = tokens.filter(t => t.id !== token.id)
-            if (token.id === fresh?.id) {
-              fresh = null
-              visible = false
-              preview()
-            }
+            if (token.id === fresh?.id) startAnother()
             renderTokens()
             status.textContent = '已撤销令牌。'
           })
@@ -395,7 +421,7 @@
     })
     form.onsubmit = event => {
       event.preventDefault()
-      if (fresh || form.querySelector('button').disabled) return
+      if (fresh || create.disabled) return
       if (!name.value.trim()) {
         status.textContent = '请输入令牌名称。'
         name.focus()
@@ -409,6 +435,7 @@
         const { id, name: label, createdAt, expiresAt } = token
         tokens.unshift({ id, name: label, createdAt, expiresAt })
         fresh = token
+        el('.mcp-generated strong').textContent = label
         copy.textContent = '复制配置'
         preview()
         renderTokens()
@@ -419,14 +446,25 @@
       visible = !visible
       preview()
     }
+    another.onclick = () => {
+      if (busy || !fresh) return
+      if (!copied && !window.confirm('请先保存当前配置。继续后，这枚令牌仍然有效，但无法再次查看密钥。确定继续吗？')) return
+      startAnother()
+      name.select()
+    }
     copy.onclick = async () => {
+      const token = fresh
+      const client = selected
+      const stillCurrent = () => dialog.open && token === fresh && client === selected
       try {
-        await navigator.clipboard.writeText(configuration(selected, fresh.token))
+        await navigator.clipboard.writeText(configuration(client, token.token))
+        if (!stillCurrent()) return
+        copied = true
         copy.textContent = '已复制'
         status.classList.remove('mcp-error')
         status.textContent = `已复制 ${clients[selected].label} 配置，含完整令牌。`
       } catch {
-        if (!dialog.open || !fresh) return
+        if (!stillCurrent()) return
         visible = true
         preview()
         code.focus()
@@ -446,7 +484,6 @@
       tokens = result.tokens
       renderTokens()
       status.textContent = ''
-      form.querySelector('button').disabled = false
     })
   }
 })()
