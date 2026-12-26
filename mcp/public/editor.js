@@ -89,6 +89,68 @@
     if (response.status !== 204) return response.json()
   }
 
+  const expiryFields = `
+    <label>有效期
+      <select name="expiry">
+        <option value="7">7 天</option>
+        <option value="30">30 天</option>
+        <option value="90" selected>90 天</option>
+        <option value="365">365 天</option>
+        <option value="days">自定义天数</option>
+        <option value="custom">指定到期时间</option>
+        <option value="never">永不过期</option>
+      </select>
+    </label>
+    <label class="mcp-extra" hidden>有效天数（从现在算起）
+      <input type="number" name="expiresInDays" min="1" step="1" required disabled>
+    </label>
+    <label class="mcp-extra" hidden>到期时间（本地时间）
+      <input type="datetime-local" name="expiresAt" max="9999-12-31T23:59" required disabled>
+    </label>
+    <p class="mcp-extra" role="status" hidden>令牌不会自动过期，停用时请手动撤销。</p>`
+
+  function localMinute(date) {
+    return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
+  }
+
+  function setupExpiry(form, token) {
+    const { expiry, expiresAt, expiresInDays } = form.elements
+    if (token) {
+      expiry.value = token.expiresAt ? 'custom' : 'never'
+      if (token.expiresAt) expiresAt.value = localMinute(new Date(token.expiresAt))
+    }
+    expiry.onchange = () => {
+      expiresAt.disabled = expiresAt.parentElement.hidden = expiry.value !== 'custom'
+      expiresInDays.disabled = expiresInDays.parentElement.hidden = expiry.value !== 'days'
+      form.querySelector('p.mcp-extra').hidden = expiry.value !== 'never'
+      expiresAt.min = localMinute(new Date())
+    }
+    expiresAt.oninput = () => expiresAt.setCustomValidity('')
+    expiresInDays.oninput = () => expiresInDays.setCustomValidity('')
+    expiry.onchange()
+    return () => {
+      if (expiry.value === 'never') return { expiresAt: null }
+      if (expiry.value === 'custom') {
+        // The control displays minutes. Preserve seconds when saving an unchanged value.
+        const original = token?.expiresAt && new Date(token.expiresAt)
+        const date = original && localMinute(original) === expiresAt.value ? original : new Date(expiresAt.value)
+        if (!(date > new Date()) || localMinute(date) !== expiresAt.value) {
+          expiresAt.setCustomValidity('请填写有效的未来日期和时间。')
+          expiresAt.reportValidity()
+          return null
+        }
+        return { expiresAt: date.toISOString() }
+      }
+      const days = expiry.value === 'days' ? expiresInDays.valueAsNumber : Number(expiry.value)
+      if (!Number.isInteger(days) || days < 1 || Date.now() + days * 86400000 >= Date.UTC(10000, 0)) {
+        expiresInDays.setCustomValidity('请输入正整数，到期年份不能超过 9999 年。')
+        expiresInDays.reportValidity()
+        return null
+      }
+      return { expiresInDays: days }
+    }
+  }
+
   const plug = `<svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20"
     fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
     <path d="M9 3v5m6-5v5M5 8h14m-12 0v4a5 5 0 0 0 10 0V8m-5 9v4"/>
@@ -162,8 +224,8 @@
           </div>
         </details>
         <form class="mcp-create">
-          <label for="ol-mcp-name">令牌名称（有效期 90 天）</label>
-          <input id="ol-mcp-name" type="text" name="name" maxlength="64" required autocomplete="off">
+          <label>令牌名称<input id="ol-mcp-name" type="text" name="name" maxlength="64" required autocomplete="off"></label>
+          ${expiryFields}
           <button class="mcp-primary" type="submit" disabled>创建令牌</button>
         </form>
         <div class="mcp-generated" hidden>
@@ -179,8 +241,9 @@
 
     const el = selector => dialog.querySelector(selector)
     const tabs = [...dialog.querySelectorAll('[role=tab]')]
-    const form = el('form')
-    const name = el('input')
+    const form = el('.mcp-create')
+    const name = el('#ol-mcp-name')
+    const readExpiry = setupExpiry(form)
     const code = el('pre')
     const reveal = el('.mcp-reveal')
     const copy = el('.mcp-generated button')
@@ -218,6 +281,35 @@
       preview()
     }
 
+    function editExpiry(item, token, edit) {
+      el('.mcp-edit')?.remove()
+      const editor = document.createElement('form')
+      editor.className = 'mcp-edit'
+      editor.setAttribute('aria-label', `修改 ${token.name} 的有效期`)
+      editor.innerHTML = `${expiryFields}
+        <div><button type="button">取消</button>
+        <button type="submit" class="mcp-primary">保存</button></div>`
+      const readValue = setupExpiry(editor, token)
+      editor.querySelector('[type=button]').onclick = () => {
+        editor.remove()
+        edit.focus()
+      }
+      editor.onsubmit = event => {
+        event.preventDefault()
+        const payload = readValue()
+        if (!payload) return
+        run(async () => {
+          const updated = await request('PATCH', token.id, payload)
+          token.expiresAt = updated.expiresAt
+          renderTokens()
+          status.textContent = '有效期已更新，客户端配置保持不变。'
+          el(`[data-edit="${token.id}"]`)?.focus()
+        })
+      }
+      item.append(editor)
+      editor.elements.expiry.focus()
+    }
+
     function renderTokens() {
       const list = el('.mcp-tokens ul')
       list.replaceChildren()
@@ -227,12 +319,19 @@
         const item = document.createElement('li')
         const text = document.createElement('div')
         const expiry = document.createElement('small')
+        const actions = document.createElement('div')
+        const edit = document.createElement('button')
         const revoke = document.createElement('button')
         const date = value => new Date(value).toLocaleString('zh-CN')
         text.textContent = token.name
         expiry.textContent = `创建于 ${date(token.createdAt)}` +
-          (token.expiresAt ? ` · 到期于 ${date(token.expiresAt)}` : '')
+          (token.expiresAt ? ` · 到期于 ${date(token.expiresAt)}` : ' · 永不过期')
         text.append(expiry)
+        edit.textContent = '修改有效期'
+        edit.dataset.edit = token.id
+        edit.setAttribute('aria-label', `修改有效期 · ${token.name}`)
+        edit.onclick = () => editExpiry(item, token, edit)
+        revoke.className = 'mcp-revoke'
         revoke.textContent = '撤销'
         revoke.setAttribute('aria-label', `撤销令牌 ${token.name}`)
         revoke.onclick = () => {
@@ -249,7 +348,8 @@
             status.textContent = '已撤销令牌。'
           })
         }
-        item.append(text, revoke)
+        actions.append(edit, revoke)
+        item.append(text, actions)
         list.append(item)
       }
     }
@@ -294,14 +394,16 @@
     })
     form.onsubmit = event => {
       event.preventDefault()
-      if (fresh || el('form button').disabled) return
+      if (fresh || form.querySelector('button').disabled) return
       if (!name.value.trim()) {
         status.textContent = '请输入令牌名称。'
         name.focus()
         return
       }
+      const expiry = readExpiry()
+      if (!expiry) return
       run(async () => {
-        const token = await request('POST', '', { name: name.value.trim() })
+        const token = await request('POST', '', { name: name.value.trim(), ...expiry })
         if (!dialog.open) return
         const { id, name: label, createdAt, expiresAt } = token
         tokens.unshift({ id, name: label, createdAt, expiresAt })
@@ -343,7 +445,7 @@
       tokens = result.tokens
       renderTokens()
       status.textContent = ''
-      el('form button').disabled = false
+      form.querySelector('button').disabled = false
     })
   }
 })()

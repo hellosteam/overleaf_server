@@ -6,6 +6,7 @@ import { RateLimiter } from '../infrastructure/RateLimiter.mjs'
 import { getRawReqInput } from '../infrastructure/Validation.mjs'
 import SessionManager from '../Features/Authentication/SessionManager.mjs'
 import { createDispatcher, versions, inOrder } from './protocol.mjs'
+import { activeExpiry, tokenExpiry } from './expiry.mjs'
 import { tools as files } from './files.mjs'
 import { tools as transfers } from './transfer.mjs'
 
@@ -72,15 +73,35 @@ async function manage(req, res) {
     return res.status(403).json({ error: '只有项目所有者可以管理 MCP 令牌。' })
   }
   const tokens = await collection()
-  const filter = { projectId, userId, expiresAt: { $gt: new Date() } }
+  const filter = { projectId, userId }
+  if (id !== undefined && !validId.test(id)) {
+    return res.status(400).json({ error: '无效的令牌编号。' })
+  }
   if (req.method === 'DELETE') {
-    if (!validId.test(id)) return res.status(400).json({ error: '无效的令牌编号。' })
-    await tokens.deleteOne({ _id: new ObjectId(id), projectId, userId })
+    await tokens.deleteOne({ _id: new ObjectId(id), ...filter })
     return res.sendStatus(204)
   }
-  if (req.method !== 'POST') {
-    const items = await tokens.find(filter, { projection: { digest: 0 } }).sort({ createdAt: -1 }).toArray()
+  if (req.method === 'GET' || req.method === 'HEAD') {
+    const items = await tokens.find({ ...filter, ...activeExpiry() }, { projection: { digest: 0 } })
+      .sort({ createdAt: -1 }).toArray()
     return res.json({ canManage: true, tokens: items.map(publicToken) })
+  }
+  const now = new Date()
+  let expiresAt
+  try {
+    expiresAt = tokenExpiry(body, now, req.method === 'POST')
+  } catch (err) {
+    if (!(err instanceof RangeError)) throw err
+    return res.status(400).json({ error: err.message })
+  }
+  if (req.method === 'PATCH') {
+    const updated = await tokens.findOneAndUpdate(
+      { _id: new ObjectId(id), ...filter, ...activeExpiry() },
+      { $set: { expiresAt } },
+      { returnDocument: 'after', projection: { digest: 0 } }
+    )
+    if (!updated) return res.status(404).json({ error: '令牌已失效或不存在，请重新创建。' })
+    return res.json(publicToken(updated))
   }
   const name = typeof body?.name === 'string' ? body.name.trim() : ''
   if (!name || name.length > 64 || /[\x00-\x1f\x7f]/.test(name)) {
@@ -88,13 +109,13 @@ async function manage(req, res) {
   }
   await issueLimit.consume(userId)
   await inOrder('issue:' + projectId, async () => {
-    if (await tokens.countDocuments(filter) >= 20) {
+    if (await tokens.countDocuments({ ...filter, ...activeExpiry() }) >= 20) {
       return res.status(409).json({ error: '此项目已有 20 个令牌，请先撤销不再使用的令牌。' })
     }
     const token = 'olmcp_' + randomBytes(32).toString('base64url')
     const row = {
       _id: new ObjectId(), projectId, userId, name, digest: digest(token),
-      createdAt: new Date(), expiresAt: new Date(Date.now() + 90 * 86400000),
+      createdAt: now, expiresAt,
     }
     await tokens.insertOne(row)
     res.status(201).json({ ...publicToken(row), token })
@@ -104,6 +125,7 @@ async function manage(req, res) {
 export function mountEditor(router) {
   router.get(tokenPath, safeRoute(manage))
   router.post(tokenPath, safeRoute(manage))
+  router.patch(tokenPath + '/:id', safeRoute(manage))
   router.delete(tokenPath + '/:id', safeRoute(manage))
 }
 
@@ -115,7 +137,7 @@ async function authorize(req, res, next) {
   if (!match || !validId.test(projectId)) return reject()
   const tokens = await collection()
   const filter = { projectId, digest: digest(match[1]) }
-  const current = () => tokens.findOne({ ...filter, expiresAt: { $gt: new Date() } })
+  const current = () => tokens.findOne({ ...filter, ...activeExpiry() })
   const row = await current()
   if (!row || !(await isOwner(projectId, row.userId))) return reject()
   const { userId } = row

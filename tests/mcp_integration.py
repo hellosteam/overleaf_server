@@ -1,4 +1,4 @@
-"""Opt-in smoke test. Creates a new project on a disposable local Overleaf CE server.
+"""Opt-in smoke test. Creates two projects on a disposable local Overleaf CE server.
 Requires Python 3 and requests. No production credentials or existing projects are used.
 """
 import base64
@@ -6,6 +6,7 @@ import os
 import re
 import secrets
 import time
+from datetime import datetime, timedelta, timezone
 
 import requests
 
@@ -15,6 +16,73 @@ ACCEPT = "application/json, text/event-stream"
 
 def b64(data):
     return base64.b64encode(data).decode("ascii")
+
+
+def new_project(web):
+    response = web.post(ORIGIN + "/project/new", json={
+        "projectName": "MCP smoke " + secrets.token_hex(4), "template": "blank",
+    }, timeout=15)
+    response.raise_for_status()
+    return response.json()["project_id"]
+
+
+def exercise_expiry(web, project, url, cred):
+    def lifetime(row):
+        return (datetime.fromisoformat(row["expiresAt"].replace("Z", "+00:00"))
+                - datetime.fromisoformat(row["createdAt"].replace("Z", "+00:00")))
+
+    def ping(token):
+        return web.post(f"{ORIGIN}/mcp/{project}", timeout=10,
+                        json={"jsonrpc": "2.0", "id": 1, "method": "ping"},
+                        headers={"Authorization": "Bearer " + token}).status_code
+
+    assert lifetime(cred) == timedelta(days=90)
+    route = url + "/" + cred["id"]
+    for invalid in ({"expiresInDays": 0}, {"expiresInDays": 1.5},
+                    {"expiresAt": "2099-02-30T00:00:00.000Z"},
+                    {"expiresAt": "2000-01-01T00:00:00.000Z"},
+                    {"expiresInDays": 1, "expiresAt": None}):
+        assert web.post(url, json={"name": "invalid", **invalid}, timeout=10).status_code == 400
+        assert web.patch(route, json=invalid, timeout=10).status_code == 400
+    assert web.patch(route, json={}, timeout=10).status_code == 400
+    assert web.patch(route, headers={"X-Csrf-Token": None},
+                     json={"expiresAt": None}, timeout=10).status_code == 403
+    other = new_project(web)
+    other_route = f"{ORIGIN}/project/{other}/mcp/tokens/{cred['id']}"
+    assert web.patch(other_route, json={"expiresAt": None}, timeout=10).status_code == 404
+
+    # Keep using this original credential for all 20 tools and the revocation test.
+    renewed = web.patch(route, json={"expiresInDays": 2}, timeout=10)
+    renewed.raise_for_status()
+    assert timedelta(days=2) <= lifetime(renewed.json()) < timedelta(days=3)
+    assert ping(cred["token"]) == 200
+    changed = web.patch(route, json={"expiresAt": None}, timeout=10)
+    changed.raise_for_status()
+    permanent = {key: cred[key] for key in ("id", "name", "createdAt")}
+    permanent["expiresAt"] = None
+    assert changed.json() == permanent
+    assert permanent in web.get(url, timeout=10).json()["tokens"]
+    assert ping(cred["token"]) == 200
+
+    issued = web.post(url, json={"name": "short", "expiresInDays": 7}, timeout=10)
+    issued.raise_for_status()
+    short = issued.json()
+    short_route = url + "/" + short["id"]
+    try:
+        assert lifetime(short) == timedelta(days=7)
+        deadline = datetime.now(timezone.utc) + timedelta(seconds=3)
+        stamp = deadline.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        updated = web.patch(short_route, json={"expiresAt": stamp}, timeout=10)
+        updated.raise_for_status()
+        assert updated.json()["expiresAt"] == stamp and short["token"] not in updated.text
+        assert ping(short["token"]) == 200
+        time.sleep(max(0, (deadline - datetime.now(timezone.utc)).total_seconds()) + 0.2)
+        assert ping(short["token"]) == 401
+        assert web.patch(short_route, json={"expiresInDays": 1}, timeout=10).status_code == 404
+        assert short["id"] not in {t["id"] for t in web.get(url, timeout=10).json()["tokens"]}
+    finally:
+        web.delete(short_route, timeout=10).raise_for_status()
+    print("OK  token lifetimes, expiry, project scope, CSRF and credential continuity")
 
 
 def exercise(web, project, token):
@@ -145,9 +213,7 @@ def main():
         "password": os.environ["OVERLEAF_TEST_PASSWORD"],
     }, timeout=10).raise_for_status()
     csrf("/project")
-    project = web.post(ORIGIN + "/project/new", json={
-        "projectName": "MCP smoke " + secrets.token_hex(4), "template": "blank",
-    }, timeout=15).json()["project_id"]
+    project = new_project(web)
     csrf("/project/" + project)
     url = f"{ORIGIN}/project/{project}/mcp/tokens"
     assert web.post(url, headers={"X-Csrf-Token": None}, json={"name": "no CSRF"}, timeout=10).status_code == 403
@@ -156,6 +222,7 @@ def main():
     cred = created.json()
     try:
         assert cred["token"] not in web.get(url, timeout=10).text
+        exercise_expiry(web, project, url, cred)
         exercise(web, project, cred["token"])
     finally:
         web.delete(url + "/" + cred["id"], timeout=10).raise_for_status()
