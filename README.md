@@ -33,12 +33,6 @@ bin/up -d
 
 > 请找出当前项目的主文件并编译。成功后把 PDF 保存到工作区，命名为 `paper.pdf`。如果编译失败，请指出日志中的第一个错误和对应的文件，先不要修改源码。
 
-### 令牌与权限
-
-**每枚令牌只对一个项目有效，可调用全部 21 个工具，包括写入和删除文件。** 请仅向可信用户开放社区版，只授权可信客户端，切勿把含令牌的配置提交到 Git。
-
-每个项目最多同时保留 20 枚有效令牌。令牌默认 90 天后过期，也可以自定义到期时间或选择永不过期。项目所有者可在 **管理令牌** 中调整有效期或撤销授权。
-
 [令牌管理](./doc/project-mcp.md#令牌管理) · [编译并下载 PDF](./doc/project-mcp.md#编译并下载-pdf) · [部署文档](./doc/README.md) · [反馈问题](https://github.com/hellosteam/overleaf_server/issues)
 
 ---
@@ -75,11 +69,5 @@ The default address is `127.0.0.1:80`. To change the port, edit `OVERLEAF_PORT` 
 Try this with a client that can save local files.
 
 > Find the main document and compile it. If the build succeeds, save the PDF as `paper.pdf` in my workspace. If it fails, report the first error in the log and the affected file. Leave the source unchanged.
-
-### Tokens and permissions
-
-**Each token grants access to all 21 tools for one project, including file writes and deletions.** Restrict Community Edition to trusted users, authorize only trusted clients, and keep credentials out of Git.
-
-A project can have up to 20 active tokens. Tokens expire after 90 days by default. You can choose a different expiration date or set a token to never expire. The project owner can change expiration dates or revoke tokens under **管理令牌** (Manage tokens).
 
 [Deployment guide](./doc/quick-start-guide.md) · [Documentation](./doc/README.md) · [Report an issue](https://github.com/hellosteam/overleaf_server/issues) · [License](./LICENSE)
