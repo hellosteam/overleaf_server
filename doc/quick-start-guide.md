@@ -16,13 +16,13 @@ available on your system.
 First, let's clone this git repository to your machine:
 
 ```sh
-$ git clone git@github.com:hellosteam/overleaf_server.git ./overleaf-toolkit
+$ git clone https://github.com/hellosteam/overleaf_server.git
 ```
 
 Next let's move into this directory:
 
 ```sh
-$ cd ./overleaf-toolkit
+$ cd overleaf_server
 ```
 
 For the rest of this guide, we will assume that you will run all subsequent commands from this directory.

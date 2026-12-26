@@ -1,58 +1,85 @@
-# Overleaf Server · Project MCP
+# Overleaf Server + MCP
 
-在 Overleaf 编辑器顶部点击 **MCP**，即可为当前项目生成 Codex、Cursor、Claude Code 或 Claude Desktop 的连接配置。项目所有者可创建令牌，随时调整有效期或撤销授权。客户端可使用 21 个工具来管理文件、上传素材、设置主文件、[编译并下载 PDF](./doc/project-mcp.md#编译并下载-pdf) 和查看错误。
+[English](#english) · [快速启动](#快速启动) · [客户端配置](./doc/project-mcp.md#连接客户端) · [21 个工具及参数](./doc/project-mcp.md#工具和参数)
 
-本分支基于 [Overleaf Toolkit 6.4.1](https://github.com/overleaf/toolkit/tree/ff85068956249ad7b9438e771ead729cfe6db56d)，扩展适用于 **Community Edition 6.4.1**。社区版请仅限可信用户使用。安装和令牌说明见 [项目 MCP 指南](./doc/project-mcp.md)。
+用 Docker 部署自托管的 Overleaf，在编辑器里为每个项目单独授权。连接 **Codex、Cursor、Claude Code 或 Claude Desktop** 后，你可以让 AI 直接修改 LaTeX 源文件、上传插图、编译项目、排查错误并下载 PDF。
 
-![独立测试实例中的 MCP 按钮及 Codex 配置预览](./doc/img/project-mcp.png)
+本仓库是 [Overleaf Toolkit](https://github.com/overleaf/toolkit/tree/ff85068956249ad7b9438e771ead729cfe6db56d) 的非官方分支。内置的 MCP（Model Context Protocol）服务随 Overleaf 一起启动，**仅支持 Community Edition 6.4.1**，不适用于 overleaf.com 或 Server Pro。
+
+![编辑器中 History 左侧的 MCP 按钮及当前项目的 Codex 配置预览](./doc/img/project-mcp.png)
 
 ## 快速启动
 
-在 Linux 或 WSL2 中准备好 Bash、OpenSSL、Docker 和 Docker Compose，首次部署执行以下命令。
+在 Linux 或 WSL2 中准备好 Git、Bash、OpenSSL、Docker 和 Docker Compose。首次部署时运行以下命令。
 
 ```sh
-git clone git@github.com:hellosteam/overleaf_server.git
+git clone https://github.com/hellosteam/overleaf_server.git
 cd overleaf_server
 bin/init
 bin/up -d
 ```
 
-首次访问 [管理员注册页](http://localhost/launchpad)，登录后打开项目，在 **History** 左侧找到 **MCP**。默认端口为 80，若已修改 `config/overleaf.rc` 的 `OVERLEAF_PORT`，请使用对应端口。已有配置的实例跳过 `bin/init`。
+打开[管理员注册页](http://localhost/launchpad)创建首个账号。登录后，在[项目列表](http://localhost/project)中创建或打开项目。
 
-## Overleaf Toolkit
+默认仅监听 `127.0.0.1:80`。如需更换端口，在 `bin/init` 后修改 `config/overleaf.rc` 中的 `OVERLEAF_PORT`，再运行 `bin/up -d`。例如设为 `8088` 后，注册页为 [http://localhost:8088/launchpad](http://localhost:8088/launchpad)。已有配置的实例请跳过 `bin/init`。
 
-This repository contains the Overleaf Toolkit, the standard tools for running a local
-instance of [Overleaf](https://overleaf.com). This toolkit will help you to set up and administer both Overleaf Community Edition (free to use, and community supported), and Overleaf Server Pro (commercial, with professional support).
+## 连接 AI 客户端
 
-The [Developer wiki](https://github.com/overleaf/overleaf/wiki) contains further documentation on releases, features and other configuration elements.
+1. 以项目所有者身份打开编辑器，点击 **History** 左侧的 **MCP**，选择客户端。
+2. 填写令牌名称，设置有效期，点击 **创建令牌** → **复制配置**。关闭弹窗或继续创建前，请先保存当前配置。
+3. 将配置合并到弹窗提示的文件中，重新加载客户端。Claude Desktop 还需要 Node.js 和 npx。
 
+连接后，可以让支持保存本地文件的客户端试试这个任务。
 
-## Getting Started
+> 请找出当前项目的主文件并编译。成功后把 PDF 保存到工作区，命名为 `paper.pdf`。如果编译失败，请指出日志中的第一个错误和对应的文件，先不要修改源码。
 
-Clone this repository locally:
+### 令牌与权限
 
-``` sh
-git clone git@github.com:hellosteam/overleaf_server.git ./overleaf-toolkit
+**每枚令牌只对一个项目有效，可调用全部 21 个工具，包括写入和删除文件。** 请仅向可信用户开放社区版，只授权可信客户端，切勿把含令牌的配置提交到 Git。
+
+每个项目最多同时保留 20 枚有效令牌。令牌默认 90 天后过期，也可以自定义到期时间或选择永不过期。项目所有者可在 **管理令牌** 中调整有效期或撤销授权。
+
+[令牌管理](./doc/project-mcp.md#令牌管理) · [编译并下载 PDF](./doc/project-mcp.md#编译并下载-pdf) · [部署文档](./doc/README.md) · [反馈问题](https://github.com/hellosteam/overleaf_server/issues)
+
+---
+
+## English
+
+[简体中文](#overleaf-server--mcp) · [Quick start](#quick-start) · [Tool reference in Chinese](./doc/project-mcp.md#工具和参数)
+
+Run Overleaf with Docker and grant access to individual projects from the editor. Connect **Codex, Cursor, Claude Code, or Claude Desktop** to edit LaTeX files, upload figures, compile the project, diagnose errors, and download the resulting PDF.
+
+This unofficial fork of the [Overleaf Toolkit](https://github.com/overleaf/toolkit/tree/ff85068956249ad7b9438e771ead729cfe6db56d) starts a project-specific Model Context Protocol (MCP) service with Overleaf. **The extension supports self-hosted Overleaf Community Edition 6.4.1 only.** It does not work with overleaf.com or Server Pro.
+
+### Quick start
+
+Install Git, Bash, OpenSSL, Docker, and Docker Compose on Linux or WSL2. For a new installation, run the following commands.
+
+```sh
+git clone https://github.com/hellosteam/overleaf_server.git
+cd overleaf_server
+bin/init
+bin/up -d
 ```
 
-Then follow the [Quick Start Guide](./doc/quick-start-guide.md). In this fork, the **MCP** button immediately before **History** creates a revocable credential for one project. Use the matching client tab and keep the copied configuration private. The extension runs on Community Edition 6.4.1 only.
+[Register the first administrator](http://localhost/launchpad), sign in, then [create or open a project](http://localhost/project).
 
+The default address is `127.0.0.1:80`. To change the port, edit `OVERLEAF_PORT` in `config/overleaf.rc` after `bin/init`, then run `bin/up -d`. For example, port `8088` puts the registration page at [http://localhost:8088/launchpad](http://localhost:8088/launchpad). Skip `bin/init` if you already have a configuration.
 
-## Documentation
+### Connect an AI client
 
-See [Documentation Index](./doc/README.md)
+1. Open the editor as the project owner. Click **MCP** to the left of **History** and select your client.
+2. Name the token, set its expiration, then click **创建令牌** (Create token) and **复制配置** (Copy configuration). Save the configuration before closing the dialog or creating another token.
+3. Merge the configuration into the file shown in the dialog and reload your client. Claude Desktop also requires Node.js and npx.
 
+Try this with a client that can save local files.
 
-## Contributing
+> Find the main document and compile it. If the build succeeds, save the PDF as `paper.pdf` in my workspace. If it fails, report the first error in the log and the affected file. Leave the source unchanged.
 
-See the [CONTRIBUTING](https://github.com/overleaf/overleaf/blob/main/CONTRIBUTING.md) file.
+### Tokens and permissions
 
+**Each token grants access to all 21 tools for one project, including file writes and deletions.** Restrict Community Edition to trusted users, authorize only trusted clients, and keep credentials out of Git.
 
-## Getting Help
+A project can have up to 20 active tokens. Tokens expire after 90 days by default. You can choose a different expiration date or set a token to never expire. The project owner can change expiration dates or revoke tokens under **管理令牌** (Manage tokens).
 
-Report issues with the MCP extension in [this repository](https://github.com/hellosteam/overleaf_server/issues). For issues that also occur without this extension, see the [upstream Toolkit tracker](https://github.com/overleaf/toolkit/issues).
-
-Users of Server Pro should contact `support@overleaf.com` for assistance.
-
-In both cases, it is a good idea to include the output of the `bin/doctor` script in your message.
-
+[Deployment guide](./doc/quick-start-guide.md) · [Documentation](./doc/README.md) · [Report an issue](https://github.com/hellosteam/overleaf_server/issues) · [License](./LICENSE)
